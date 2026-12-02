@@ -1,4 +1,3 @@
-version: '3.8'
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -9,9 +8,9 @@ services:
       POSTGRES_USER: neuralmedic_user
       POSTGRES_PASSWORD: neuralmedic_password
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_16_data:/var/lib/postgresql/data
       - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U neuralmedic_user -d neuralmedic_db"]
@@ -24,7 +23,7 @@ services:
     container_name: neuralmedic_redis
     restart: always
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -33,6 +32,37 @@ services:
       timeout: 5s
       retries: 5
 
+  admin-api:
+    build: ./backend/context_service
+    environment:
+      DATABASE_URL: postgresql://neuralmedic_user:neuralmedic_password@postgres:5432/neuralmedic_db
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, urllib.request; health = json.load(urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)); raise SystemExit(0 if health['postgres'] == 'ready' and health['redis'] == 'connected' else 1)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build: ./apps/web
+    environment:
+      FASTAPI_ORCHESTRATOR_URL: http://admin-api:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      admin-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/admin/login').then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
 volumes:
-  postgres_data:
+  postgres_16_data:
   redis_data:

@@ -1,33 +1,34 @@
-# NeuralMedic-MultiAgent Infrastructure
+# NeuralMedic-MultiAgent
 
-This project uses a containerized infrastructure for the database (PostgreSQL) and message broker (Redis).
+NeuralMedic is an AI-assisted clinical intake prototype. The planned workflow collects symptoms and medical history, retrieves relevant context, runs specialist analyses, and produces a summary for clinician review. The local admin demo displays seeded tasks and a sample session transcript.
 
-## Prerequisites
+## Run the local admin demo
 
-1.  **Docker Desktop**: Must be installed and running.
-2.  **Python 3.11+**: For running verification scripts and agents.
+Start Docker Desktop or another Docker Engine with the Compose plugin, then run this command from the repository root:
 
-## Quick Start
-
-### 1. Start Infrastructure
-Start the PostgreSQL and Redis containers:
-```bash
-docker compose up -d
+```sh
+docker compose up --build -d --wait
 ```
 
-### 2. Install Python Dependencies
-Install the required libraries:
-```bash
-pip install -r requirements.txt
+Open [the admin console](http://localhost:3000). Sign in with the local demo credentials `admin` and `admin123`, then open **Session Inspector**. A fresh database shows three sample tasks and session `SESS-1042`. `docker compose ps` shows the API readiness check for PostgreSQL and Redis.
+
+Compose starts the Next.js web app, its FastAPI backend, PostgreSQL with pgvector, and Redis. The FastAPI backend is available inside the Compose network. Published ports bind to loopback. The demo uses synthetic data and requires no LLM credentials. The SQL in `scripts/init.sql` runs when PostgreSQL creates the `postgres_16_data` volume. A legacy `postgres_data` volume is preserved separately for migration.
+
+```sh
+docker compose ps
+docker compose logs admin-api web
+docker compose down
 ```
 
-### 3. Verify Setup
-Check if the containers are running:
-```bash
-docker ps
-```
-You should see `neuralmedic_postgres` and `neuralmedic_redis`.
+## Resumption phases
 
-## Architecture
-- **PostgreSQL**: Port `5432`. Stores `sessions`, `job_status`, and `outbox`.
-- **Redis**: Port `6379`. Channels: `critical_queue`, `default_queue`.
+| Phase | Work | Checkpoint |
+| --- | --- | --- |
+| 1. Local baseline | Make the seeded admin console reproducible and document the current scope. | Compose starts cleanly, and the dashboard and transcript load through the API. |
+| 2. Data and event contracts | Reconcile the demo and agent schemas with migrations that preserve existing data. Standardize session IDs, job state, embedding dimensions, and event payloads. Review existing feature branches for reusable work. | The console and pipeline share one supported database setup, and schema and event contract checks pass. |
+| 3. Patient intake | Add the patient chat entry point, persist transcripts and extracted context, and enqueue analysis when intake completes. | A synthetic intake session appears in the console and generates one set of worker jobs. |
+| 4. Specialist execution | Dispatch pathology and risk jobs. Implement the planned biometric and pharmacology workers with clear input requirements. Persist results, completion events, and retry state. | A synthetic case reaches a terminal state for every assigned job, with retry and duplicate-delivery checks. |
+| 5. Synthesis and review | Combine completed findings, route low-confidence cases back for follow-up, and display summaries for clinician review. | End-to-end checks cover both a completed summary and a follow-up that resumes the same case. |
+| 6. Security, evaluation, and release | Update vulnerable dependencies, replace demo authentication, enforce access controls, define retention and audit behavior, and establish staging deployment and clinical evaluation. | Staging passes deployment and privacy checks. Clinical evaluation and human review are required before real patient use. |
+
+Publish a focused GitHub commit at each verified checkpoint. Include the checks run and any remaining blockers in the checkpoint notes.
