@@ -28,12 +28,13 @@ For a PostgreSQL 16 demo volume initialized before the admin job feed was added,
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d neuralmedic_db < scripts/migrations/001_admin_job_feed.sql
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d neuralmedic_db < scripts/migrations/002_outbox_events.sql
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d neuralmedic_db < scripts/migrations/003_intake_context.sql
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d neuralmedic_db < scripts/migrations/004_worker_results.sql
 docker compose up --build -d --wait
 ```
 
 The task dashboard shows both seeded tasks and orchestrator jobs. Pending jobs appear as queued, done jobs appear as completed, and orchestrator jobs use normal priority because their job table has no priority field.
 
-Run `docker compose --profile pipeline up --build -d --wait` to start the local outbox poller and orchestrator alongside the demo. Open [the synthetic intake chat](http://localhost:3000/intake) and submit two fictional replies to queue specialist jobs. The handoff expects an existing session and a `JOB_READY` outbox row with its UUID in `payload.session_id`. Redis Pub/Sub reports subscribers without acknowledging job creation. Durable consumer acknowledgement remains future work.
+Run `docker compose --profile pipeline up --build -d --wait` to start the local outbox poller orchestrator, and synthetic worker runner alongside the demo. Open [the synthetic intake chat](http://localhost:3000/intake) and submit two fictional replies to queue specialist jobs. The handoff expects an existing session and a `JOB_READY` outbox row with its UUID in `payload.session_id`. Redis Pub/Sub reports subscribers without acknowledging job creation. Durable consumer acknowledgement remains future work. The synthetic workers check which inputs were collected and record any missing fields. They do not generate diagnoses or treatment recommendations.
 
 ## Resumption phases
 
