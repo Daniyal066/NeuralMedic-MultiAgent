@@ -46,37 +46,39 @@ async def get_db_pool():
     return db_pool
 
 async def create_jobs(session_id: str):
-    """
-    Creates 'summarizer' and 'diagnosis' jobs for the given session_id.
-    """
+    """Create any missing initial specialist jobs for a session."""
+    workers = (
+        "pathology_hunter",
+        "biometric_analyst",
+        "risk_calculator",
+        "pharmacology_agent",
+    )
     pool = await get_db_pool()
     async with pool.acquire() as conn:
-        try:
-            # Check if session exists (optional validation, but good practice)
-            # Assuming foreign key constraint will handle it, but we can just insert.
-            
-            # Insert jobs
-            query = """
+        async with conn.transaction(isolation="read_committed"):
+            # Serialize job creation for this session across orchestrator replicas.
+            session_exists = await conn.fetchval(
+                "SELECT TRUE FROM sessions WHERE id = $1 FOR NO KEY UPDATE",
+                session_id,
+            )
+            if not session_exists:
+                logger.warning("Ignoring JOB_READY for an unknown session")
+                return
+
+            await conn.execute(
+                """
                 INSERT INTO job_status (session_id, worker_type, status)
-                VALUES ($1, $2, 'PENDING')
-            """
-            
-            # Using a transaction for atomicity
-            async with conn.transaction():
-                # Fan-out to 4 specialized workers
-                workers = [
-                    'pathology_hunter',
-                    'biometric_analyst',
-                    'risk_calculator',
-                    'pharmacology_agent'
-                ]
-                for worker in workers:
-                    await conn.execute(query, session_id, worker)
-                
-            logger.info(f"Created jobs for session {session_id}")
-            
-        except Exception as e:
-            logger.error(f"Error creating jobs for session {session_id}: {e}")
+                SELECT $1, worker.type, 'PENDING'
+                FROM unnest($2::text[]) AS worker(type)
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM job_status
+                    WHERE session_id = $1 AND worker_type = worker.type
+                )
+                """,
+                session_id,
+                list(workers),
+            )
+
 
 def job_ready_session_id(message: object) -> str | None:
     if not isinstance(message, dict):
