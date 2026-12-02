@@ -4,8 +4,6 @@ import json
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import redis
-from datetime import datetime
-import sys
 import logging
 
 # Configure logging
@@ -46,7 +44,7 @@ def main():
                     SELECT id, aggregate_id, event_type, payload 
                     FROM outbox_events 
                     WHERE processed = FALSE 
-                    ORDER BY created_at 
+                    ORDER BY created_at, id
                     LIMIT 10
                     FOR UPDATE SKIP LOCKED
                 """)
@@ -69,8 +67,12 @@ def main():
                             "payload": payload
                         }
                         
-                        r.publish("job_queue", json.dumps(message))
-                        r.publish("healthcare_events", json.dumps(message)) # Backward compatibility
+                        encoded_message = json.dumps(message)
+                        subscribers = r.publish("job_queue", encoded_message)
+                        if event_type == "JOB_READY" and subscribers == 0:
+                            logger.warning("Keeping event %s pending until a job subscriber is available", event_id)
+                            continue
+                        r.publish("healthcare_events", encoded_message)
                         
                         logger.info(f"Published event {event_id} ({event_type}) to job_queue.")
 
