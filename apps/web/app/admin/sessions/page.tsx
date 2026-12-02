@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 
 interface Session {
   sessionId: string;
@@ -26,11 +27,16 @@ export default function ClinicalSessionsPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [selectedSession, setSelectedSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const router = useRouter();
 
   useEffect(() => {
     async function loadSessions() {
       try {
         const res = await fetch('/api/sessions');
+        if (res.status === 401) {
+          router.replace('/admin/login');
+          return;
+        }
         if (res.ok) {
           const json = await res.json();
           setSessions(json.sessions);
@@ -45,7 +51,7 @@ export default function ClinicalSessionsPage() {
       }
     }
     loadSessions();
-  }, []);
+  }, [router]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-8">

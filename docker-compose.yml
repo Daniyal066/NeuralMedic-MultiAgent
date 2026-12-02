@@ -59,6 +59,8 @@ services:
     environment:
       FASTAPI_ORCHESTRATOR_URL: http://admin-api:8000
       INTERVIEW_URL: http://pipeline-interview:8001
+      ADMIN_USERNAME: ${NEURALMEDIC_ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${NEURALMEDIC_ADMIN_PASSWORD:-admin123}
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

@@ -1,6 +1,6 @@
 # NeuralMedic-MultiAgent
 
-NeuralMedic is an AI-assisted clinical intake prototype. The planned workflow collects symptoms and medical history, retrieves relevant context, runs specialist analyses, and produces a summary for clinician review. The local admin demo displays seeded tasks and a sample session transcript.
+NeuralMedic is an AI-assisted clinical intake prototype. The local pipeline supports synthetic intake, four specialist data-availability checks, a consolidated review, and follow-up on the same session. The admin console also displays seeded tasks and a sample transcript. LLM-backed specialist analysis, clinical validation, and production deployment remain separate release milestones.
 
 ## Run the local admin demo
 
@@ -10,7 +10,7 @@ Start Docker Desktop or another Docker Engine with the Compose plugin, then run 
 docker compose up --build -d --wait
 ```
 
-Open [the admin console](http://localhost:3000). Sign in with the local demo credentials `admin` and `admin123`, then open **Session Inspector**. A fresh database shows three sample tasks and session `SESS-1042`. `docker compose ps` shows the API readiness check for PostgreSQL and Redis.
+Open [the admin console](http://localhost:3000). Sign in with the default local demo credentials `admin` and `admin123`, then open **Session Inspector**. A fresh database shows three sample tasks and session `SESS-1042`. `docker compose ps` shows the API readiness check for PostgreSQL and Redis.
 
 Compose starts the Next.js web app, its FastAPI backend, PostgreSQL with pgvector, and Redis. The FastAPI backend is available inside the Compose network. Published ports bind to loopback. The demo uses synthetic data and requires no LLM credentials. The SQL in `scripts/init.sql` runs when PostgreSQL creates the `postgres_16_data` volume. A legacy `postgres_data` volume is preserved separately for migration.
 
@@ -40,7 +40,19 @@ Run `docker compose --profile pipeline up --build -d --wait` to start the local 
 
 After the four jobs finish, open **Session Inspector** to see the intake transcript, each worker’s findings, and the information the reviewer still needs to collect. Submit additional fictional information in the intake page’s follow-up form, then refresh the inspector to see the updated checks for the same session.
 
-## Resumption phases
+The local web container generates a new signing secret on startup. Set `NEURALMEDIC_ADMIN_USERNAME` and `NEURALMEDIC_ADMIN_PASSWORD` in your local Compose environment to override the demo login. The task and session APIs require an admin session.
+
+Run the end-to-end verification against the running pipeline:
+
+```sh
+docker compose exec -T admin-api python - < scripts/smoke_pipeline.py
+```
+
+The verification exercises login, intake, event acknowledgement, four worker results, follow-up, and logout. It removes the synthetic session it creates. If you changed the demo login, pass the corresponding `SMOKE_ADMIN_USERNAME` and `SMOKE_ADMIN_PASSWORD` values to the verification process.
+
+## Project phases
+
+The synthetic pipeline runs through intake, worker checks, review, and follow-up. Production integrations and clinical evaluation remain open.
 
 | Phase | Work | Checkpoint |
 | --- | --- | --- |

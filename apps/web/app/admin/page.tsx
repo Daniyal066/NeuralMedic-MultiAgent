@@ -30,6 +30,10 @@ export default function AdminDashboard() {
   const fetchTasks = async () => {
     try {
       const res = await fetch('/api/tasks');
+      if (res.status === 401) {
+        router.replace('/admin/login');
+        return;
+      }
       if (res.ok) {
         const json = await res.json();
         setData(json);
@@ -45,13 +49,13 @@ export default function AdminDashboard() {
     fetchTasks();
     const interval = setInterval(fetchTasks, 3000);
     return () => clearInterval(interval);
-  }, []);
+  }, [router]);
 
   const handleLogout = async () => {
     try {
       const res = await fetch('/api/auth/logout', { method: 'POST' });
       if (res.ok) {
-        router.push('/login');
+        router.push('/admin/login');
         router.refresh();
       }
     } catch (error) {
