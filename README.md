@@ -29,6 +29,7 @@ docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d n
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d neuralmedic_db < scripts/migrations/002_outbox_events.sql
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d neuralmedic_db < scripts/migrations/003_intake_context.sql
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d neuralmedic_db < scripts/migrations/004_worker_results.sql
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d neuralmedic_db < scripts/migrations/005_follow_up_inputs.sql
 docker compose up --build -d --wait
 ```
 
@@ -36,7 +37,7 @@ The task dashboard shows both seeded tasks and orchestrator jobs. Pending jobs a
 
 Run `docker compose --profile pipeline up --build -d --wait` to start the local outbox poller orchestrator, and synthetic worker runner alongside the demo. Open [the synthetic intake chat](http://localhost:3000/intake) and submit two fictional replies to queue specialist jobs. The handoff expects an existing session and a `JOB_READY` outbox row with its UUID in `payload.session_id`. Redis Pub/Sub reports subscribers without acknowledging job creation. Durable consumer acknowledgement remains future work. The synthetic workers check which inputs were collected and record any missing fields. They do not generate diagnoses or treatment recommendations.
 
-After the four jobs finish, open **Session Inspector** to see the intake transcript, each worker’s findings, and the information the reviewer still needs to collect.
+After the four jobs finish, open **Session Inspector** to see the intake transcript, each worker’s findings, and the information the reviewer still needs to collect. Submit additional fictional information in the intake page’s follow-up form, then refresh the inspector to see the updated checks for the same session.
 
 ## Resumption phases
 

@@ -19,7 +19,8 @@ REQUIRED_INPUTS = {
 async def process_job(pool) -> bool:
     async with pool.acquire() as db, db.transaction():
         job = await db.fetchrow("""
-            SELECT j.job_id, j.worker_type, context.symptoms_text, context.medical_history
+            SELECT j.job_id, j.worker_type, context.symptoms_text, context.medical_history,
+                   context.follow_up_inputs
             FROM job_status AS j
             JOIN healthcare AS context ON context.session_id = j.session_id::text
             WHERE j.status = 'PENDING' AND j.worker_type = ANY($1::text[])
@@ -31,6 +32,7 @@ async def process_job(pool) -> bool:
             return False
 
         reported = {
+            **json.loads(job["follow_up_inputs"]),
             "reported symptoms": job["symptoms_text"],
             "reported medical history": job["medical_history"],
         }

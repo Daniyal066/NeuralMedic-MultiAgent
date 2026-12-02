@@ -3,6 +3,11 @@
 import { FormEvent, useState } from 'react';
 
 type Turn = { speaker: 'You' | 'Interview agent'; text: string };
+const followUpFields = {
+  vital_signs: 'Fictional vital signs',
+  medications: 'Fictional medication list',
+  allergies: 'Fictional allergy list',
+};
 
 export default function IntakePage() {
   const [identity, setIdentity] = useState<{ sessionId: string; patientId: string }>();
@@ -10,6 +15,8 @@ export default function IntakePage() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [status, setStatus] = useState<'ready' | 'sending' | 'complete'>('ready');
   const [error, setError] = useState('');
+  const [followUpSaved, setFollowUpSaved] = useState(false);
+  const [sendingFollowUp, setSendingFollowUp] = useState(false);
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -39,6 +46,30 @@ export default function IntakePage() {
     }
   }
 
+  async function sendFollowUp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!identity || sendingFollowUp) return;
+    const form = event.currentTarget;
+    const followUp = Object.fromEntries(new FormData(form));
+    setSendingFollowUp(true);
+    setError('');
+    try {
+      const response = await fetch('/api/intake', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...identity, kind: 'follow-up', followUp }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || 'The follow-up could not be saved.');
+      form.reset();
+      setFollowUpSaved(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The follow-up could not be saved.');
+    } finally {
+      setSendingFollowUp(false);
+    }
+  }
+
   return (
     <main className="mx-auto max-w-2xl space-y-6 px-5 py-12">
       <header className="space-y-2">
@@ -54,7 +85,21 @@ export default function IntakePage() {
         ))}
       </ol>
       {status === 'complete' ? (
-        <p role="status" className="text-emerald-300">Intake saved. Specialist analysis is queued.</p>
+        <form onSubmit={sendFollowUp} className="space-y-4">
+          <p role="status" className="text-emerald-300">
+            {followUpSaved ? 'Follow-up saved. Specialist checks will refresh.' : 'Intake saved. Specialist checks are queued.'}
+          </p>
+          <h2 className="font-semibold">Add follow-up information</h2>
+          {Object.entries(followUpFields).map(([name, label]) => (
+            <label key={name} className="block space-y-1">
+              <span>{label}</span>
+              <input name={name} maxLength={400} disabled={sendingFollowUp} className="block w-full rounded-lg border border-slate-600 bg-slate-900 p-3" />
+            </label>
+          ))}
+          <button disabled={sendingFollowUp} className="rounded-lg bg-cyan-300 px-4 py-2 font-medium text-slate-950 disabled:opacity-50">
+            {sendingFollowUp ? 'Saving…' : 'Save follow-up'}
+          </button>
+        </form>
       ) : (
         <form onSubmit={send} className="space-y-3">
           <label htmlFor="intake-message" className="block">

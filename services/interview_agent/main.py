@@ -32,6 +32,13 @@ class ChatResponse(BaseModel):
     status: str
 
 
+class FollowUp(BaseModel):
+    patient_id: str = Field(min_length=1, max_length=50)
+    vital_signs: str = Field(default="", max_length=400)
+    medications: str = Field(default="", max_length=400)
+    allergies: str = Field(default="", max_length=400)
+
+
 def interview_reply(history: list[dict[str, str]]) -> str:
     if os.getenv("INTAKE_MODE", "synthetic") == "synthetic":
         answers = [item["content"] for item in history if item["role"] == "user"]
@@ -64,6 +71,8 @@ def handle_chat(session_id: UUID, payload: ChatMessage, db: Session = Depends(ge
     record = query.first()
     if record and record.patient_id != payload.patient_id:
         raise HTTPException(status_code=404, detail="Session not found")
+    if record and record.symptoms_text is not None:
+        raise HTTPException(status_code=409, detail="Intake already completed")
 
     original = record.transcript if record else None
     db.rollback()
@@ -122,3 +131,47 @@ def handle_chat(session_id: UUID, payload: ChatMessage, db: Session = Depends(ge
         """), {"session": key})
     db.commit()
     return ChatResponse(reply=reply, status="complete" if complete else "ongoing")
+
+
+@app.post("/chat/{session_id}/follow-up", response_model=ChatResponse)
+def save_follow_up(session_id: UUID, payload: FollowUp, db: Session = Depends(get_db)):
+    if os.getenv("INTAKE_MODE", "synthetic") != "synthetic":
+        raise HTTPException(status_code=404, detail="Synthetic follow-up is unavailable")
+    inputs = {
+        name: value.strip() for name, value in {
+            "measured vital signs": payload.vital_signs,
+            "medication list": payload.medications,
+            "allergy list": payload.allergies,
+        }.items() if value.strip()
+    }
+    if not inputs:
+        raise HTTPException(status_code=422, detail="Provide at least one follow-up field")
+
+    owner = db.execute(text("""
+        SELECT patient_id FROM sessions WHERE id = :id FOR NO KEY UPDATE
+    """), {"id": session_id}).scalar_one_or_none()
+    if owner != payload.patient_id:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    record = db.query(models.Healthcare).filter_by(session_id=str(session_id)).one_or_none()
+    if record is None or record.symptoms_text is None:
+        raise HTTPException(status_code=409, detail="Complete the interview first")
+
+    # Wait for in-flight checks before replacing their inputs and results.
+    db.execute(text("""
+        UPDATE job_status SET status = 'PENDING' WHERE session_id = :id
+    """), {"id": session_id})
+    db.execute(text("""
+        DELETE FROM reasoning_paths
+        WHERE job_id IN (SELECT job_id FROM job_status WHERE session_id = :id)
+    """), {"id": session_id})
+    record.follow_up_inputs = {**record.follow_up_inputs, **inputs}
+    history = json.loads(record.transcript)
+    reply = "Your follow-up was saved and the checks will refresh."
+    history.extend([
+        {"role": "user", "content": "\n".join(f"{key}: {value}" for key, value in inputs.items())},
+        {"role": "assistant", "content": reply},
+    ])
+    record.transcript = json.dumps(history)
+    db.commit()
+    return ChatResponse(reply=reply, status="complete")

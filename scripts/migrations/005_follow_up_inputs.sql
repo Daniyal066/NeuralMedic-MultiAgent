@@ -1,0 +1,1 @@
+ALTER TABLE healthcare ADD COLUMN IF NOT EXISTS follow_up_inputs JSONB NOT NULL DEFAULT '{}';

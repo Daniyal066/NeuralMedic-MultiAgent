@@ -1,5 +1,5 @@
 from sqlalchemy import Column, String, Text, DateTime, text
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from database import Base
 
 class Healthcare(Base):
@@ -15,3 +15,4 @@ class Healthcare(Base):
     
     # Optional field for storing the full raw transcript
     transcript = Column(Text)
+    follow_up_inputs = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
