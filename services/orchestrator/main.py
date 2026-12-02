@@ -78,6 +78,24 @@ async def create_jobs(session_id: str):
         except Exception as e:
             logger.error(f"Error creating jobs for session {session_id}: {e}")
 
+def job_ready_session_id(message: object) -> str | None:
+    if not isinstance(message, dict):
+        return None
+
+    if "event_type" in message:
+        event_type = message["event_type"]
+        payload = message.get("payload")
+    else:
+        event_type = message.get("type")
+        payload = message
+
+    if event_type != "JOB_READY" or not isinstance(payload, dict):
+        return None
+
+    session_id = payload.get("session_id")
+    return session_id if isinstance(session_id, str) and session_id.strip() else None
+
+
 async def redis_listener():
     """
     Listens to Redis channel for JOB_READY events.
@@ -92,29 +110,9 @@ async def redis_listener():
             if message['type'] == 'message':
                 try:
                     data = json.loads(message['data'])
-                    logger.info(f"Received message: {data}")
-                    
-                    event_type = data.get('type') or data.get('aggregate_type') # Handle both naming conventions if needed
-                    
-                    # The outbox poller sends the payload_json directly. 
-                    # Let's inspect the payload content from the outbox poller.
-                    # Outbox Poller logic: 
-                    # message = json.dumps(payload) 
-                    # So 'data' here IS the payload_json from the outbox table.
-                    
-                    # We expect the payload to contain 'type' if that's how we distinguish events,
-                    # OR we might rely on the channel if we had multiple channels.
-                    # But the requirement says: "Check if type == JOB_READY".
-                    # Let's assume the payload looks like {"type": "JOB_READY", "session_id": "..."}
-                    
-                    if data.get('type') == 'JOB_READY':
-                        session_id = data.get('session_id')
-                        if session_id:
-                            await create_jobs(session_id)
-                        else:
-                            logger.warning(f"Received JOB_READY event without session_id: {data}")
-                    else:
-                        logger.debug(f"Ignoring event type: {data.get('type')}")
+                    session_id = job_ready_session_id(data)
+                    if session_id is not None:
+                        await create_jobs(session_id)
 
                 except json.JSONDecodeError:
                     logger.error(f"Failed to decode message: {message['data']}")
