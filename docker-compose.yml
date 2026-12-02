@@ -14,6 +14,7 @@ services:
       - ./scripts/init.sql:/docker-entrypoint-initdb.d/00-demo.sql:ro
       - ./scripts/migrations/001_admin_job_feed.sql:/docker-entrypoint-initdb.d/10-admin-job-feed.sql:ro
       - ./scripts/migrations/002_outbox_events.sql:/docker-entrypoint-initdb.d/20-outbox-events.sql:ro
+      - ./scripts/migrations/003_intake_context.sql:/docker-entrypoint-initdb.d/30-intake-context.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U neuralmedic_user -d neuralmedic_db"]
       interval: 5s
@@ -54,6 +55,7 @@ services:
     build: ./apps/web
     environment:
       FASTAPI_ORCHESTRATOR_URL: http://admin-api:8000
+      INTERVIEW_URL: http://pipeline-interview:8001
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:
@@ -64,6 +66,19 @@ services:
       interval: 5s
       timeout: 5s
       retries: 15
+
+  pipeline-interview:
+    profiles: ["pipeline"]
+    build: ./services/interview_agent
+    environment:
+      DB_HOST: postgres
+      POSTGRES_DB: neuralmedic_db
+      POSTGRES_USER: neuralmedic_user
+      POSTGRES_PASSWORD: neuralmedic_password
+      INTAKE_MODE: synthetic
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   pipeline-orchestrator:
     profiles: ["pipeline"]

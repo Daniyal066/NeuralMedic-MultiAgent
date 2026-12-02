@@ -1,111 +1,124 @@
-from fastapi import FastAPI, Depends, HTTPException
-from pydantic import BaseModel
-from sqlalchemy.orm import Session
-from sqlalchemy.exc import OperationalError
-from typing import Optional, List, Dict
-import os
-import time
 import json
+import logging
+import os
+from uuid import UUID
+
+from fastapi import Depends, FastAPI, HTTPException
 from groq import Groq
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 import models
-from database import engine, get_db
+from database import get_db
 
-for _ in range(10):
-    try:
-        models.Base.metadata.create_all(bind=engine)
-        break
-    except OperationalError:
-        print("Database not ready, waiting...")
-        time.sleep(3)
+app = FastAPI(title="Interview Agent")
+logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Interview Agent (Ingestion)")
+SYSTEM_PROMPT = """Gather the patient's reported symptoms, duration, severity, and medical history.
+Ask one or two follow-up questions at a time. Do not diagnose or recommend treatment.
+When intake is complete, end the response with a JSON object in this format:
+{"status":"complete","symptoms_extracted":"reported symptoms","medical_history_extracted":"reported history"}
+Until then, omit the JSON object."""
 
-client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
-
-# Add system prompt
-SYSTEM_PROMPT = """
-You are a helpful and empathetic medical AI assistant conducting an initial triage interview with a patient.
-Your goal is to gather the patient's symptoms, duration, severity, and basic medical history.
-Ask 1 or 2 relevant follow-up questions at a time based on what the patient says. Be conversational and supportive.
-Once you feel you have gathered enough information (symptoms and medical history), youMUST output a special JSON string at the very end of your final response exactly in this format:
-```json
-{
-  "status": "complete",
-  "symptoms_extracted": "Detailed summary of all reported symptoms.",
-  "medical_history_extracted": "Summary of any past medical history or 'None reported'."
-}
-```
-Until you have enough info, do NOT output the JSON block, just continue the conversation naturally.
-"""
 
 class ChatMessage(BaseModel):
-    patient_id: str
-    message: str
+    patient_id: str = Field(min_length=1, max_length=50)
+    message: str = Field(min_length=1, max_length=4000)
+
 
 class ChatResponse(BaseModel):
     reply: str
     status: str
 
-@app.post("/chat/{session_id}", response_model=ChatResponse)
-def handle_chat(session_id: str, payload: ChatMessage, db: Session = Depends(get_db)):
-    # 1. Fetch or create the session record
-    record = db.query(models.Healthcare).filter(models.Healthcare.session_id == session_id).first()
-    if not record:
-        record = models.Healthcare(
-            patient_id=payload.patient_id,
-            session_id=session_id,
-            transcript=json.dumps([{"role": "system", "content": SYSTEM_PROMPT}])
-        )
-        db.add(record)
-        db.commit()
-    
-    # 2. Load transcript history
-    try:
-        history = json.loads(record.transcript or "[]")
-    except json.JSONDecodeError:
-        history = [{"role": "system", "content": SYSTEM_PROMPT}]
-    
-    # Append user message
-    history.append({"role": "user", "content": payload.message})
 
-    # 3. Call Groq Llama LLM
+def interview_reply(history: list[dict[str, str]]) -> str:
+    if os.getenv("INTAKE_MODE", "synthetic") == "synthetic":
+        answers = [item["content"] for item in history if item["role"] == "user"]
+        if len(answers) == 1:
+            return "When did the symptoms start, and what medical history should the reviewer know?"
+        return "The intake has been recorded.\n" + json.dumps({
+            "status": "complete",
+            "symptoms_extracted": answers[0],
+            "medical_history_extracted": answers[-1],
+        })
+
     try:
-        chat_completion = client.chat.completions.create(
+        reply = Groq(timeout=20).chat.completions.create(
             messages=history,
-            model="llama-3.3-70b-versatile",
-            temperature=0.7,
-        )
-        ai_reply = chat_completion.choices[0].message.content
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"LLM Error: {str(e)}")
+            model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
+            temperature=0.3,
+        ).choices[0].message.content
+    except Exception as error:
+        logger.warning("Interview model request failed (%s)", type(error).__name__)
+        raise HTTPException(status_code=502, detail="Interview model unavailable") from error
+    if not reply:
+        raise HTTPException(status_code=502, detail="Interview model returned an empty reply")
+    return reply
 
-    # Append AI reply to history
-    history.append({"role": "assistant", "content": ai_reply})
-    
-    # 4. Check if AI returned the extraction JSON (meaning interview is complete)
-    completion_status = "ongoing"
-    if "{" in ai_reply and "}" in ai_reply:
+
+@app.post("/chat/{session_id}", response_model=ChatResponse)
+def handle_chat(session_id: UUID, payload: ChatMessage, db: Session = Depends(get_db)):
+    key = str(session_id)
+    query = db.query(models.Healthcare).filter_by(session_id=key)
+    record = query.first()
+    if record and record.patient_id != payload.patient_id:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    original = record.transcript if record else None
+    db.rollback()
+    history = json.loads(original) if original else [{"role": "system", "content": SYSTEM_PROMPT}]
+    history.append({"role": "user", "content": payload.message})
+    reply = interview_reply(history)
+    candidate = reply.strip().removesuffix("```").rstrip()
+    extracted = None
+    body = reply
+    for index, character in enumerate(candidate):
+        if character != "{":
+            continue
         try:
-            # Find the first { and last }
-            start = ai_reply.find("{")
-            end = ai_reply.rfind("}") + 1
-            json_str = ai_reply[start:end]
-            extracted_data = json.loads(json_str)
-            
-            if extracted_data.get("status") == "complete":
-                completion_status = "complete"
-                # Update the database with extracted data
-                record.symptoms_text = extracted_data.get("symptoms_extracted", "")
-                record.medical_history = extracted_data.get("medical_history_extracted", "")
-                
-                # Strip the json block from the actual reply sent back to the user
-                ai_reply = ai_reply[:start].strip() + "\n" + ai_reply[end:].strip()
-        except Exception as e:
-            print(f"Failed to parse extraction JSON: {e}", flush=True)
+            extracted = json.loads(candidate[index:])
+        except json.JSONDecodeError:
+            continue
+        body = candidate[:index].rstrip()
+        break
+    complete = (
+        isinstance(extracted, dict)
+        and extracted.get("status") == "complete"
+        and isinstance(extracted.get("symptoms_extracted"), str)
+        and isinstance(extracted.get("medical_history_extracted"), str)
+    )
+    if complete:
+        reply = body.removesuffix("```json").strip() or "The intake has been recorded."
+    history.append({"role": "assistant", "content": reply})
 
-    # 5. Save transcript back to database
+    db.execute(text("""
+        INSERT INTO sessions (id, patient_id) VALUES (:id, :patient)
+        ON CONFLICT (id) DO NOTHING
+    """), {"id": session_id, "patient": payload.patient_id})
+    owner = db.execute(text("""
+        SELECT patient_id FROM sessions WHERE id = :id FOR NO KEY UPDATE
+    """), {"id": session_id}).scalar_one()
+    if owner != payload.patient_id:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    record = query.populate_existing().first()
+    if (record.transcript if record else None) != original:
+        raise HTTPException(status_code=409, detail="Another reply was saved. Please retry.")
+    if not record:
+        record = models.Healthcare(patient_id=payload.patient_id, session_id=key)
+        db.add(record)
     record.transcript = json.dumps(history)
+    if complete:
+        record.symptoms_text = extracted["symptoms_extracted"]
+        record.medical_history = extracted["medical_history_extracted"]
+        db.execute(text("""
+            INSERT INTO outbox_events (aggregate_id, event_type, payload)
+            SELECT :session, 'JOB_READY', jsonb_build_object('session_id', CAST(:session AS text))
+            WHERE NOT EXISTS (
+                SELECT 1 FROM outbox_events
+                WHERE aggregate_id = :session AND event_type = 'JOB_READY'
+            )
+        """), {"session": key})
     db.commit()
-
-    return ChatResponse(reply=ai_reply, status=completion_status)
+    return ChatResponse(reply=reply, status="complete" if complete else "ongoing")
