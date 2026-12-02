@@ -20,6 +20,17 @@ docker compose logs admin-api web
 docker compose down
 ```
 
+### Upgrade an existing local demo
+
+For a PostgreSQL 16 demo volume initialized before the admin job feed was added, apply the migration before rebuilding the API. Fresh volumes apply it during initialization.
+
+```sh
+docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U neuralmedic_user -d neuralmedic_db < scripts/migrations/001_admin_job_feed.sql
+docker compose up --build -d --wait
+```
+
+The task dashboard shows both seeded tasks and orchestrator jobs. Pending jobs appear as queued, done jobs appear as completed, and orchestrator jobs use normal priority because their job table has no priority field.
+
 ## Resumption phases
 
 | Phase | Work | Checkpoint |

@@ -61,7 +61,8 @@ async def get_tasks():
     try:
         async with app.state.pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT id, patient_id, agent_name, status, priority, created_at FROM agent_tasks ORDER BY created_at DESC"
+                "SELECT id, patient_id, agent_name, status, priority, created_at "
+                "FROM admin_task_feed ORDER BY created_at DESC NULLS LAST, id"
             )
             
         tasks = [
