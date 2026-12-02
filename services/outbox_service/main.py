@@ -5,6 +5,7 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 import redis
 import logging
+from uuid import UUID
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -19,6 +20,9 @@ DB_PORT = os.getenv("DB_PORT", "5432")
 REDIS_HOST = os.getenv("REDIS_HOST", "redis")
 REDIS_PORT = int(os.getenv("REDIS_PORT", 6379))
 POLL_INTERVAL = 2  # Seconds
+JOB_READY_WORKERS = (
+    "pathology_hunter", "biometric_analyst", "risk_calculator", "pharmacology_agent",
+)
 
 def connect_db():
     return psycopg2.connect(
@@ -43,8 +47,8 @@ def main():
                 cur.execute("""
                     SELECT id, aggregate_id, event_type, payload 
                     FROM outbox_events 
-                    WHERE processed = FALSE 
-                    ORDER BY created_at, id
+                    WHERE processed = FALSE AND next_attempt_at <= NOW()
+                    ORDER BY next_attempt_at, id
                     LIMIT 10
                     FOR UPDATE SKIP LOCKED
                 """)
@@ -68,13 +72,30 @@ def main():
                         }
                         
                         encoded_message = json.dumps(message)
-                        subscribers = r.publish("job_queue", encoded_message)
-                        if event_type == "JOB_READY" and subscribers == 0:
-                            logger.warning("Keeping event %s pending until a job subscriber is available", event_id)
-                            continue
+                        if event_type == "JOB_READY":
+                            session_id = payload.get("session_id") if isinstance(payload, dict) else None
+                            try:
+                                normalized_id = str(UUID(session_id)) if isinstance(session_id, str) else None
+                            except ValueError:
+                                normalized_id = None
+                            cur.execute("""
+                                SELECT COUNT(DISTINCT worker_type) AS jobs
+                                FROM job_status
+                                WHERE session_id = %s::uuid AND worker_type = ANY(%s)
+                            """, (normalized_id, list(JOB_READY_WORKERS)))
+                            if cur.fetchone()["jobs"] != len(JOB_READY_WORKERS):
+                                r.publish("job_queue", encoded_message)
+                                cur.execute("""
+                                    UPDATE outbox_events
+                                    SET next_attempt_at = NOW() + INTERVAL '5 seconds'
+                                    WHERE id = %s
+                                """, (event_id,))
+                                continue
+                        else:
+                            r.publish("job_queue", encoded_message)
                         r.publish("healthcare_events", encoded_message)
                         
-                        logger.info(f"Published event {event_id} ({event_type}) to job_queue.")
+                        logger.info("Processed outbox event %s (%s)", event_id, event_type)
 
                         # Mark as processed
                         cur.execute("UPDATE outbox_events SET processed = TRUE WHERE id = %s", (event_id,))
