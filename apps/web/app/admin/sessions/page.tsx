@@ -8,12 +8,17 @@ interface Session {
   timestamp: string;
   triageScore: string;
   chiefComplaint: string;
-  vectorSimilarity: number;
   transcript: { speaker: string; text: string }[];
   extractedEntities: {
     symptoms: string[];
     onset?: string;
     riskLevel: string;
+    medicalHistory?: string;
+  };
+  review?: {
+    status: string;
+    missingInputs: string[];
+    findings: { worker: string; availableInputs: string[]; missingInputs: string[] }[];
   };
 }
 
@@ -84,7 +89,6 @@ export default function ClinicalSessionsPage() {
                     </div>
                     <p className="text-xs font-medium line-clamp-1 text-slate-200">{s.chiefComplaint}</p>
                     <div className="mt-2 text-[10px] text-slate-500 flex justify-between">
-                      <span>Vector Match: {(s.vectorSimilarity * 100).toFixed(1)}%</span>
                       <span>{s.triageScore}</span>
                     </div>
                   </button>
@@ -118,6 +122,37 @@ export default function ClinicalSessionsPage() {
                     </div>
                   </div>
                 </div>
+
+                {selectedSession.review && (
+                  <section className="space-y-4 rounded-lg border border-slate-800 bg-slate-900 p-5">
+                    <h4 className="font-semibold">Synthetic review summary</h4>
+                    <p className="capitalize">{selectedSession.review.status.toLowerCase().replaceAll('_', ' ')}</p>
+                    {selectedSession.extractedEntities.medicalHistory && (
+                      <p className="text-sm text-slate-300">Reported history · {selectedSession.extractedEntities.medicalHistory}</p>
+                    )}
+                    {selectedSession.review.missingInputs.length > 0 && (
+                      <div>
+                        <h5 className="text-sm font-medium">Information to collect</h5>
+                        <ul className="list-disc pl-5 text-sm text-slate-300">
+                          {selectedSession.review.missingInputs.map((field) => <li key={field}>{field}</li>)}
+                        </ul>
+                      </div>
+                    )}
+                    {selectedSession.review.findings.length > 0 && (
+                      <ul className="space-y-2 text-sm">
+                        {selectedSession.review.findings.map((finding) => (
+                          <li key={finding.worker}>
+                            <span className="capitalize">{finding.worker.replaceAll('_', ' ')}</span>
+                            <p className="text-slate-400">Available · {finding.availableInputs?.join(', ') || 'No inputs available'}</p>
+                            {finding.missingInputs?.length > 0 && (
+                              <p className="text-slate-400">Missing · {finding.missingInputs.join(', ')}</p>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                )}
 
                 {/* Conversation Transcript */}
                 <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-4">

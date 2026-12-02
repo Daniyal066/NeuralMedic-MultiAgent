@@ -111,6 +111,25 @@ async def get_sessions():
             rows = await conn.fetch(
                 "SELECT session_id, patient_id, chief_complaint, triage_score, risk_level, extracted_symptoms, transcript FROM clinical_sessions ORDER BY created_at DESC"
             )
+            intake_rows = await conn.fetch("""
+                SELECT s.id, s.patient_id, h.symptoms_text, h.medical_history, h.transcript,
+                       COALESCE(findings.items, '[]'::jsonb) AS findings,
+                       COALESCE(findings.failed, false) AS failed
+                FROM sessions AS s
+                JOIN healthcare AS h ON h.session_id = s.id::text
+                LEFT JOIN LATERAL (
+                    SELECT jsonb_agg(jsonb_build_object(
+                               'worker', j.worker_type,
+                               'availableInputs', r.reasoning_jsonb->'available_inputs',
+                               'missingInputs', r.reasoning_jsonb->'missing_inputs'
+                           ) ORDER BY j.worker_type) FILTER (WHERE j.status = 'DONE' AND r.id IS NOT NULL) AS items,
+                           bool_or(j.status = 'FAILED') AS failed
+                    FROM job_status AS j
+                    LEFT JOIN reasoning_paths AS r ON r.job_id = j.job_id
+                    WHERE j.session_id = s.id
+                ) AS findings ON true
+                ORDER BY s.created_at DESC, s.id
+            """)
             
         sessions = []
         for row in rows:
@@ -127,14 +146,43 @@ async def get_sessions():
                 "patientId": row["patient_id"],
                 "chiefComplaint": row["chief_complaint"],
                 "triageScore": row["triage_score"],
-                "vectorSimilarity": 0.942,
                 "extractedEntities": {
-                    "symptoms": symptoms,
+                    "symptoms": symptoms or [],
                     "riskLevel": row["risk_level"]
                 },
-                "transcript": transcript
+                "transcript": transcript or []
             })
-        
+
+        for row in intake_rows:
+            transcript = [
+                {"speaker": "Patient" if turn["role"] == "user" else "Agent", "text": turn["content"]}
+                for turn in json.loads(row["transcript"] or "[]")
+                if turn["role"] in ("user", "assistant")
+            ]
+            findings = json.loads(row["findings"])
+            missing = sorted({field for finding in findings for field in finding["missingInputs"] or []})
+            if row["failed"]:
+                review_status = "JOB_FAILED"
+            elif not row["symptoms_text"]:
+                review_status = "INTAKE_IN_PROGRESS"
+            elif len({finding["worker"] for finding in findings}) < 4:
+                review_status = "ANALYSIS_IN_PROGRESS"
+            else:
+                review_status = "FOLLOW_UP_NEEDED" if missing else "READY_FOR_REVIEW"
+            sessions.append({
+                "sessionId": str(row["id"]),
+                "patientId": row["patient_id"],
+                "chiefComplaint": row["symptoms_text"] or "Intake in progress",
+                "triageScore": "Synthetic intake",
+                "extractedEntities": {
+                    "symptoms": [row["symptoms_text"]] if row["symptoms_text"] else [],
+                    "medicalHistory": row["medical_history"],
+                    "riskLevel": "Clinical risk unassessed",
+                },
+                "transcript": transcript,
+                "review": {"status": review_status, "findings": findings, "missingInputs": missing},
+            })
+
         return {"sessions": sessions}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
